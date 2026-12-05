@@ -18,6 +18,7 @@ committed **with their outputs**, so you can read the whole lecture on GitHub wi
 | **5** | Multivariate data & geospatial — channels, parallel coordinates, choropleths | [`week5/`](week5/) |
 | **6** | **Class task** — the integration checkpoint: process an unchecked dataset, then visualize it | [`week6/`](week6/) |
 | **7** | **The dashboard** — one screen, six weeks: interaction, drill-down and the aggregate that lies | [`week7/`](week7/) |
+| **8** | **The wide file** — preprocessing, EDA & dimensionality reduction: 48 columns, the hole you filled and the leak | [`week8/`](week8/) |
 
 More weeks will be added here as the course runs.
 
@@ -62,6 +63,11 @@ python3 selfcheck.py       # self-check that the toolkits and the data load
 cd ../../week7/assignments
 python3 selfcheck.py       # self-check that the toolkits and the data load
 python3 dashlib.py         # self-test this week's new toolkit
+
+# Week 8 — the wide file; scikit-learn needed for Task E only
+cd ../../week8/assignments
+python3 selfcheck.py       # self-check that the toolkits and the data load
+python3 edalib.py          # self-test this week's new toolkit
 ```
 
 **Requirements:** Python 3.9+, and:
@@ -73,6 +79,10 @@ pip install pandas numpy matplotlib seaborn scipy statsmodels squarify scikit-le
 > Plotly is **optional**, everywhere it appears. Week 7's interactive task can
 > be done entirely in matplotlib with `dashlib.LinkedBrush`, for the same
 > reason `tslib` ships its own treemap and `geolib` needs no GIS stack.
+
+> **scikit-learn** is needed only for Week 8's Task E. `edalib.pca_fit()` is
+> six lines of numpy and matches `sklearn.decomposition.PCA` to 1e-8, so
+> Week 8's Tasks A–D run without it — the same reason Plotly is optional.
 
 > No data files are committed that you cannot re-download. Each folder has a `download_*.py` script that
 > fetches its datasets from public sources, so the repository stays reproducible. Week 2 additionally
@@ -601,3 +611,135 @@ repository.
 it returns. Week 5 and 6's denominator lesson is the ethics clause again —
 r(boardings, population) is **+0.945**, and the top three districts by count
 and by rate share exactly **one** district.
+
+---
+
+## Week 8 — The wide file: preprocessing, EDA & dimensionality reduction
+
+Nine thousand three hundred rows by forty-eight columns, and for the first
+time the student cannot look at the data and see whether they are right.
+Everything up to now ended in a figure, and a figure can be checked by
+looking at it. This week ends in a **processed dataset**, which cannot.
+
+Full brief in [`week8/assignments/TASKS.md`](week8/assignments/TASKS.md);
+the week's own notes in [`week8/README.md`](week8/README.md).
+
+| Task | Covers | Marks |
+|---|---|---|
+| Setup & hygiene | Structure, reproducibility, a stated seed, no hand-edited data | 2 |
+| A | **Process** — audit three files on 48 columns, fix them, and a decisions table | 4 |
+| B | **Statistics** — the summary table, the missingness *mechanism*, the imputation priced | 3 |
+| C | **Explore** — four figures, and the reversal drawn rather than mentioned | 4 |
+| D | **Reduce** — ten steps of PCA by hand on five patients, then PCA on the panel | 4 |
+| E | **The honest number** — the column that must not be there, selection against extraction, the leak measured | 3 |
+| F | *Bonus, reported separately* | 5 |
+
+### The case
+
+The Federal Ministry of Health ran a national screening drive. Three
+unchecked files arrive with a one-page memo from the analyst who has since
+left, making four claims — a mean HbA1c of 6.65%, a **positive** correlation
+between exercise and cholesterol, a PCA finding one dominant factor, and a
+questionnaire arm predictable at 66%. All four are arithmetically defensible
+and all four are wrong. Three of the five tasks are the refutations.
+
+### The four failures
+
+Nothing new is taught except what breaks once you *process* data rather than
+only draw it.
+
+1. **The hole you filled changed the answer.** `hba1c_pct` is blank in
+   **46.2%** of patients whose glucose was under 100 and **3.1%** of those
+   over 126 — the clinic ordered the test when the glucose gave it a reason.
+   Mean-imputing leaves the bias where it was (**6.650** before and after,
+   against an audited **6.48**) and cuts the sd by **15%**, taking a sixth of
+   the column's correlation with glucose with it. Regression-imputing lands
+   on **6.485 / 0.786**.
+2. **One number hid two opposite stories.** Week 7's reversal, as a
+   correlation: pooled **+0.2518**, and **−0.726** to **−0.751** inside every
+   one of the three urbanicity groups. `edalib.pooled_vs_within()` measures it.
+3. **PCA answered a question about the units.** One column is a self-reported
+   income in rupees and it is **99.9968%** of the raw total variance, so the
+   unscaled PCA reports PC1 = **99.997%** and PC1 *is* that column.
+4. **The score was about your own test set.** On the 200-row pilot, selecting
+   the best 10 of 496 engineered features on all the rows first predicts a
+   **randomised** questionnaire arm at **0.6610**. Done honestly it scores
+   **0.5275** against a chance rate of **0.5250**. The gap is **+0.1335** and
+   it is worth nothing.
+
+### The distinction the week turns on
+
+**A measurement is not a number you computed from measurements, and neither
+is a number recorded afterwards.** The data dictionary marks every one of the
+48 columns `measured`, `derived`, `after` or `admin`.
+
+- **derived**: `glucose_mmol` is `glucose_mgdl` ÷ 18.0182; `ldl_calc_mgdl` is
+  Friedewald on three others. Six of the 31 numeric columns are an exact
+  linear combination of others, in **two** dependent sets, and only **one** of
+  the six has a pairwise correlation above 0.97 with anything — so five are
+  invisible to a heatmap. A third, `egfr`, is a power law and is not linearly
+  recoverable at all.
+- **after**: `meds_dispensed` alone scores **0.9686** against a baseline of
+  **0.7410**. A column with an AUC of 0.994 is the most dangerous column in
+  the file, not the best one.
+
+### The toolkit — [`week8/assignments/edalib.py`](week8/assignments/edalib.py)
+
+Nineteen functions, built on `vizlib` the same way `tslib`, `geolib` and
+`dashlib` are.
+
+| Function | What it does |
+|---|---|
+| `audit_frame` / `code_scan` / `duplicate_report` | The audit: dtypes, blanks, ranges, constants, operator codes, and whether repeated keys *conflict* |
+| `missingness_report(...)` | Whether a column's blanks depend on another column, as a standardised difference. The MCAR / MNAR test |
+| `twin_columns(...)` | Pairs above `\|r\| = 0.95`, **and** columns that are an exact linear combination of the others |
+| `constant_columns(...)` | Near-constant columns on a scale-free measure, because `VarianceThreshold` is a unit trap |
+| `stat_table` / `centre_advice` / `outlier_fences` | Centre, spread and shape; which average to quote and why; the IQR fence against the z rule and where they disagree |
+| `pooled_vs_within(...)` | Pooled `r` against the within-group `r`s, with a `reversal` flag. Week 7's `rate_decomposition()` for a scatter plot |
+| `imputation_effect(...)` | What each fill strategy does to a column's mean, its spread and its correlations |
+| `pca_fit(...)` | PCA in six lines of numpy. Matches `sklearn` to 1e-8, so no install is needed |
+| `scale_sensitivity(...)` | PCA with and without standardising, side by side, and the column that ate the unscaled one |
+| `scree` / `loading_table` / `variance_vs_signal` | The scree plot with *both* candidate `k`s marked, what each component is made of, and variance against signal |
+| `honest_vs_leaked(...)` | The same model scored twice — inside the pipeline, and selected on all the rows first. The gap is the leak |
+| `distance_fidelity(...)` | Spearman `r` between high-dimensional and 2-D distances. The number behind "distances in a t-SNE plot lie" |
+
+`python3 edalib.py` self-tests on made-up numbers, including an assertion
+that `pca_fit()` on the five-patient file returns explained-variance ratios
+of exactly `[0.95, 0.05]`.
+
+### The data
+
+Synthetic and seeded, in the **same fictional federation as Weeks 5–7** —
+matching codes, names, populations and areas, and `regions.geojson`
+byte-identical to Week 7's.
+
+| File | Rows | Cols | What it carries |
+|---|---|---|---|
+| `screening_panel.csv` | 9,300 | 48 | One screening visit per row: the patient, a 26-column lab panel, three instrument-housekeeping columns, a randomised questionnaire arm, and the label |
+| `lab_batches.csv` | 39 | 7 | The laboratory register: machine, site, calibration date, offset, technician |
+| `district_health.csv` | 25 | 12 | The district register: population, households, clinics, screened, diagnosed |
+| `regions.geojson` | 24 | — | The boundaries, plain GeoJSON |
+| `pca_five.csv` | 5 | 3 | Five patients, two measurements, chosen so the ten-step derivation comes out exact. No defects |
+
+**Twenty kinds of defect** across the three CSVs — sixteen, three and one.
+The counts are published in `TASKS.md`, along with the numbers a correct
+clean produces. What they are is not, here or anywhere else in this
+repository.
+
+### Three rules for `k`, three different answers
+
+| Rule | `k` | What it costs |
+|---|---|---|
+| 95% of the variance | **19** of 24 | Discards five columns. Not a reduction |
+| The elbow | **4** | Keeps 53% of the variance, and **0.854** accuracy against **0.871** for all 24 |
+| What the model wanted | **6** | 99% of the full-model accuracy from six numbers |
+| LDA, two classes | **1** | **0.870** — within 0.001 of all 24 columns |
+
+All four are in the lecture. Picking one and defending it is the mark.
+
+### Carried forward
+
+Week 5, 6 and 7's denominator lesson, at its strongest yet:
+r(diagnosed, population) is **+0.9766**, r(rate, population) is **−0.0592**,
+and the top three districts by count and by rate share **zero** districts.
+The Ministry is siting six clinics with that figure.
